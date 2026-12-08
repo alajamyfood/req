@@ -393,7 +393,7 @@ button:disabled { cursor:default; }
     </div>
     <div class="form-group">
       <label for="notes">ملاحظات</label>
-      <textarea id="notes" name="notes" placeholder="أي تفاصيل إضافية"></textarea>
+      <textarea id="notes" name="notes" maxlength="500" placeholder="أي تفاصيل إضافية"></textarea>
     </div>
     <button type="submit" id="submitBtn">إرسال الطلب</button>
     <div id="sendNotice" class="status" role="status" aria-live="polite" hidden></div>
@@ -599,6 +599,7 @@ function buildOrderSummary(order) {
   s += '───────────────\n';
   s += 'وزن الطلبية الإجمالي: ' + t.totalKg.toFixed(2) + ' كغ\n';
   if (t.pallets > 0) s += 'عدد الطبالي: ' + getPalletText(t.pallets) + '\n';
+  if (order.notes) s += '\nملاحظات: ' + order.notes + '\n';
   return s.trim();
 }
 
@@ -624,14 +625,15 @@ function buildWhatsAppMessage(order, now) {
   m += LINE + '⚖️ *الوزن الإجمالي:* ' + t.totalKg.toFixed(2) + ' كغ\n';
   if (t.pallets > 0) m += '🚚 *الطبالي:* ' + getPalletText(t.pallets) + '\n';
   m += '🧾 *عدد الأصناف:* ' + order.items.length + '\n';
-  if (order.notes) m += '\n📝 *ملاحظات:*\n' + order.notes + '\n';
+  if (order.notes) m += '\n🔴 *ملاحظات:* ' + order.notes + '\n';
   return m + '\nشكراً لكم – بانتظار التأكيد والتوصيل 🛒';
 }
 function buildWhatsAppShort(order, now) {
   const t = computeTotals(order.items);
   return '*طلب جديد - منتجات العجمي* 📦\n📅 ' + formatDateTime(now) + '\n📍 ' + (order.governorate || 'غير محدد') +
     '\n👤 ' + (order.customerName || 'غير محدد') + '\n🧾 ' + order.items.length + ' صنف | ⚖️ ' + t.totalKg.toFixed(2) + ' كغ' +
-    (t.pallets > 0 ? ' | 🚚 ' + getPalletText(t.pallets) : '');
+    (t.pallets > 0 ? ' | 🚚 ' + getPalletText(t.pallets) : '') +
+    (order.notes ? '\n🔴 *ملاحظات:* ' + order.notes : '');
 }
 
 /* ========== التعرف على المنتج من نص حر ========== */
@@ -819,12 +821,12 @@ function analyzeLine(text) {
     .replace(/^[\s:：،,.\-–—*_|/\\()]+|[\s:：،,.\-–—*_|/\\()]+$/g, '')
     .trim();
   const product = direct ? productLabel(direct) : findBestProduct(matchText);
-if (quantity == null && product && catalogWeight(product) === 'كيلو غرام') {
-  const km = s.match(numUnitRe());
-  if (km && isKgUnit(km[2])) quantity = parseFloat(km[1]);
-}
-const weak = !direct && /^00[123]\s/.test(product || '') && !/\d{3}|عجمي|طحين/.test(normalizeAr(matchText));
-return { product: product, displayName: displayName, quantity: quantity, weak: weak };
+  if (quantity == null && product && catalogWeight(product) === 'كيلو غرام') {
+    const km = s.match(numUnitRe());
+    if (km && isKgUnit(km[2])) quantity = parseFloat(km[1]);
+  }
+  const weak = !direct && /^00[123]\s/.test(product || '') && !/\d{3}|عجمي|طحين/.test(normalizeAr(matchText));
+  return { product: product, displayName: displayName, quantity: quantity, weak: weak };
 }
 
 const SKIP_LABEL = /^(?:اسم الزبون|اسم العميل|الزبون|العميل|المحافظه|المدينه|العنوان|الهاتف|الجوال|تاريخ|وقت|ملاحظات|طلب جديد|عدد الاصناف|اجمالي الاصناف|عدد الطبالي|الطبالي|الوزن الاجمالي|وزن الطلبيه|ملخص الوزن|المنتجات|شكرا|السلام عليكم)/;
@@ -865,8 +867,8 @@ function parseWhatsAppText(text) {
     if (/\d(?:[\s-]?\d){8,}/.test(line)) continue;
 
     const parts = line.split(/\s*[،,;؛+]\s*/).filter(Boolean);
-const segs = parts.length > 1 && parts.every(p => /\d/.test(p)) ? parts : [line];
-segs.forEach(sg => { const a = analyzeLine(sg); entries.push({ a: a, quantity: a.quantity, attrWeight: '' }); });
+    const segs = parts.length > 1 && parts.every(p => /\d/.test(p)) ? parts : [line];
+    segs.forEach(sg => { const a = analyzeLine(sg); entries.push({ a: a, quantity: a.quantity, attrWeight: '' }); });
   }
 
   const items = [];
@@ -1167,7 +1169,7 @@ function collectOrder() {
   return {
     governorate: form.elements['governorate'].value.trim(),
     customerName: form.elements['customerName'].value.trim(),
-    notes: form.elements['notes'].value.trim(),
+    notes: arabicToLatinDigits(form.elements['notes'].value).trim(),
     items: collectItems()
   };
 }
@@ -1244,7 +1246,8 @@ function drawOrderPages(order, useLogo) {
     cols.forEach(([n, w]) => { tx(n, x - w / 2, y + 32, 26, '#fff', 'center', 700); x -= w; });
     y += 64;
   };
-  const newPage = () => {
+  /* nohead = صفحة بدون ترويسة الجدول (لصفحات الملخص والملاحظات) */
+  const newPage = nohead => {
     const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
     c = cv.getContext('2d'); c.direction = 'rtl'; c.textBaseline = 'middle';
     c.fillStyle = '#fff'; c.fillRect(0, 0, W, H); pages.push(cv);
@@ -1269,7 +1272,7 @@ function drawOrderPages(order, useLogo) {
       });
       y = 420;
     }
-    head();
+    if (nohead) y = hh + 30; else head();
   };
   newPage();
   order.items.forEach((it, i) => {
@@ -1284,13 +1287,13 @@ function drawOrderPages(order, useLogo) {
       if (k === 2) {
         let sz = 28; c.font = '600 ' + sz + 'px ' + F;
         while (c.measureText(name).width > w - 24 && sz > 20) { sz -= 2; c.font = '600 ' + sz + 'px ' + F; }
-        tx(name, x - 12, y + ROW / 2, sz, '#0d1f1f', 'right', 600);
+        tx(name, x - w / 2, y + ROW / 2, sz, '#0d1f1f', 'center', 600);
       } else tx(v[k], x - w / 2, y + ROW / 2, 26, k === 3 ? '#006d77' : '#0d1f1f', 'center', k === 3 ? 700 : 400);
       x -= w;
     });
     y += ROW;
   });
-  if (y + 330 > H - 100) newPage();
+  if (y + 330 > H - 100) newPage(true);
   y += 30;
   [['عدد الأصناف', order.items.length], ['الوزن الإجمالي', t.totalKg.toFixed(2) + ' كغ'], ['عدد الطبالي', getPalletText(t.pallets) || '—']].forEach((s, i) => {
     const bw = (W - 2 * M - 40) / 3, bx = W - M - bw - i * (bw + 20);
@@ -1300,13 +1303,27 @@ function drawOrderPages(order, useLogo) {
   });
   y += 160;
   if (order.notes) {
-    tx('ملاحظات:', W - M, y, 26, '#006d77', 'right', 700);
-    let ln = '';
-    order.notes.split(/\s+/).forEach(wd => {
-      const tr = ln ? ln + ' ' + wd : wd; c.font = '400 26px ' + F;
-      if (c.measureText(tr).width > W - 2 * M) { y += 40; tx(ln, W - M, y, 26, '#222'); ln = wd; } else ln = tr;
+    /* الملاحظات: خط أحمر واضح، متوسط أسفل الطلب */
+    c.font = '700 30px ' + F;
+    const maxW = W - 2 * M, LH = 46, lines = [];
+    order.notes.split(/\r?\n/).forEach(par => {
+      let ln = '';
+      par.split(/\s+/).filter(Boolean).forEach(wd => {
+        const tr = ln ? ln + ' ' + wd : wd;
+        if (c.measureText(tr).width > maxW && ln) { lines.push(ln); ln = wd; } else ln = tr;
+      });
+      if (ln) lines.push(ln);
     });
-    y += 40; tx(ln, W - M, y, 26, '#222');
+    if (lines.length) {
+      if (y + 2 * LH > H - 100) newPage(true);
+      tx('ملاحظات:', W / 2, y, 30, '#c62828', 'center', 700);
+      y += LH;
+      lines.forEach(l => {
+        if (y + LH > H - 100) newPage(true);
+        tx(l, W / 2, y, 30, '#c62828', 'center', 700);
+        y += LH;
+      });
+    }
   }
   pages.forEach((cv, i) => {
     c = cv.getContext('2d');
